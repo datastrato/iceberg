@@ -24,6 +24,7 @@ if (project.hasProperty('release') && jdkVersion != '17') {
 subprojects {
   def isBom = it.name == 'iceberg-bom'
   def isOpenApi = it.name == 'iceberg-open-api'
+  def isDatastratoPublication = project.group.toString() == 'com.datastrato'
 
   apply plugin: 'maven-publish'
   apply plugin: 'signing'
@@ -44,7 +45,9 @@ subprojects {
 
       task testJar(type: Jar) {
         archiveClassifier.set('tests')
-        from sourceSets.test.output
+        from(sourceSets.test.output) {
+          exclude 'iceberg-build.properties'
+        }
       }
 
       artifacts {
@@ -54,15 +57,45 @@ subprojects {
         testArtifacts testJar
       }
 
-      // add LICENSE and NOTICE
-      [jar, sourceJar, javadocJar, testJar].each { task ->
+      def prepareJarLicensing = tasks.register('prepareJarLicensing', Sync) {
+        from(project.file('LICENSE').exists() ? project.file('LICENSE') : rootProject.file('LICENSE'))
+        from(project.file('NOTICE').exists() ? project.file('NOTICE') : rootProject.file('NOTICE'))
+        into layout.buildDirectory.dir('generated/jar-licensing')
+        inputs.property('datastratoPublication', isDatastratoPublication)
+        inputs.property('publicationVersion', project.version.toString())
+        doLast {
+          if (isDatastratoPublication) {
+            def license = new File(destinationDir, 'LICENSE')
+            license.append("""
+--------------------------------------------------------------------------------
+
+This artifact is part of Datastrato Experimental Iceberg ${project.version},
+a fork of Apache Iceberg with Datastrato read restrictions.
+Source: https://github.com/datastrato/iceberg
+Upstream: https://github.com/apache/iceberg
+License: Apache License, Version 2.0 (included above).
+This is not an official Apache Iceberg release.
+""", 'UTF-8')
+            def notice = new File(destinationDir, 'NOTICE')
+            notice.setText('This product includes modifications developed at Datastrato.\n\n' +
+                notice.getText('UTF-8'), 'UTF-8')
+          }
+        }
+      }
+
+      tasks.withType(Jar).configureEach { task ->
         task.dependsOn rootProject.tasks.buildInfo
         task.from("${rootDir}/build") {
           include 'iceberg-build.properties'
         }
-        task.from(rootDir) {
-          include 'LICENSE'
-          include 'NOTICE'
+        task.from(prepareJarLicensing) {
+          into 'META-INF'
+        }
+        if (isDatastratoPublication) {
+          task.manifest.attributes(
+              'Implementation-Title': 'Datastrato Experimental Iceberg',
+              'Implementation-Version': project.version,
+              'Implementation-Vendor': 'Datastrato')
         }
       }
     }
@@ -93,28 +126,49 @@ subprojects {
             }
           }
 
-          groupId = 'org.apache.iceberg'
+          groupId = project.group.toString()
+          artifactId = project.name
           pom {
-            name = 'Apache Iceberg'
-            description = 'A table format for huge analytic datasets'
-            url = 'https://iceberg.apache.org'
+            name = isDatastratoPublication ? 'Datastrato Experimental Iceberg' : 'Apache Iceberg'
+            description = isDatastratoPublication ?
+                'Datastrato fork of Apache Iceberg with read restrictions; not an official Apache Iceberg release' :
+                'A table format for huge analytic datasets'
+            url = isDatastratoPublication ? 'https://github.com/datastrato/iceberg' : 'https://iceberg.apache.org'
             licenses {
               license {
                 name = 'The Apache Software License, Version 2.0'
                 url = 'http://www.apache.org/licenses/LICENSE-2.0.txt'
               }
             }
-            mailingLists {
-              mailingList {
-                name = 'Dev Mailing List'
-                post = 'dev@iceberg.apache.org'
-                subscribe = 'dev-subscribe@iceberg.apache.org'
-                unsubscribe = 'dev-unsubscribe@iceberg.apache.org'
+            if (isDatastratoPublication) {
+              developers {
+                developer {
+                  name = 'Datastrato'
+                  organization = 'Datastrato'
+                  organizationUrl = 'https://www.datastrato.ai'
+                }
+              }
+              scm {
+                connection = 'scm:git:https://github.com/datastrato/iceberg.git'
+                developerConnection = 'scm:git:ssh://github.com/datastrato/iceberg.git'
+                url = 'https://github.com/datastrato/iceberg'
+              }
+            }
+            if (!isDatastratoPublication) {
+              mailingLists {
+                mailingList {
+                  name = 'Dev Mailing List'
+                  post = 'dev@iceberg.apache.org'
+                  subscribe = 'dev-subscribe@iceberg.apache.org'
+                  unsubscribe = 'dev-unsubscribe@iceberg.apache.org'
+                }
               }
             }
             issueManagement {
               system = 'GitHub'
-              url = 'https://github.com/apache/iceberg/issues'
+              url = isDatastratoPublication ?
+                  'https://github.com/datastrato/iceberg/issues' :
+                  'https://github.com/apache/iceberg/issues'
             }
           }
         }
