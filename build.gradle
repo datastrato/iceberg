@@ -92,7 +92,7 @@ gitProperties {
   failOnNoGitDirectory = true
   keys = ['git.branch', 'git.build.version', 'git.closest.tag.name','git.commit.id.abbrev', 'git.commit.id',
           'git.commit.message.short', 'git.commit.time', 'git.tags']
-  version = projectVersion
+  version = findProperty('publishVersion') ?: projectVersion
 }
 generateGitProperties.outputs.upToDateWhen { false }
 
@@ -108,11 +108,12 @@ if (file("${rootDir}/iceberg-build.properties").exists()) {
   }
 }
 
-def projectVersion = getProjectVersion()
+def projectVersion = findProperty('publishVersion') ?: getProjectVersion()
+def projectGroup = findProperty('publishGroup') ?: 'org.apache.iceberg'
 final REVAPI_PROJECTS = ["iceberg-api", "iceberg-core", "iceberg-parquet", "iceberg-orc", "iceberg-common", "iceberg-data"]
 
 allprojects {
-  group = "org.apache.iceberg"
+  group = projectGroup
   version = projectVersion
   repositories {
     mavenCentral()
@@ -290,21 +291,13 @@ subprojects {
 
   plugins.withId('com.gradleup.shadow') {
     tasks.named('shadowJar').configure { jar ->
-      // keep Iceberg's aggregated LICENSE/NOTICE at the jar root
-      jar.from(project.projectDir) {
-        include 'LICENSE'
-        include 'NOTICE'
+      def licensingDir = layout.buildDirectory.dir('generated/jar-licensing').get().asFile
+      def bundledNotices = [new File(licensingDir, 'LICENSE'), new File(licensingDir, 'NOTICE')]
+      jar.exclude {
+        def path = it.relativePath.pathString
+        (path in ['LICENSE', 'NOTICE'] || path.startsWith('META-INF/LICENSE') ||
+            path.startsWith('META-INF/NOTICE')) && !(it.file in bundledNotices)
       }
-
-      // drop LICENSE/NOTICE that shaded dependencies put under META-INF/
-      jar.exclude 'META-INF/LICENSE*'
-      jar.exclude 'META-INF/NOTICE*'
-
-      // drop a second root LICENSE/NOTICE that came out of a dependency jar.
-      // entries copied from projectDir have a real File; archive entries do not,
-      // so `it.file in bundledNotices` keeps the Iceberg pair and drops the rest.
-      def bundledNotices = [project.file('LICENSE'), project.file('NOTICE')]
-      jar.exclude { it.relativePath.pathString in ['LICENSE', 'NOTICE'] && !(it.file in bundledNotices) }
     }
   }
 }
@@ -360,6 +353,9 @@ project(':iceberg-api') {
   }
 
   tasks.processTestResources.dependsOn rootProject.tasks.buildInfo
+  tasks.processTestResources.from("${rootDir}/build") {
+    include 'iceberg-build.properties'
+  }
 
   // Workaround to prevent:
   // Task ':iceberg-api:processTestResources' uses this output of task
@@ -371,13 +367,6 @@ project(':iceberg-api') {
     }
   }
 
-  sourceSets {
-    test {
-      resources {
-        srcDir "${rootDir}/build"
-      }
-    }
-  }
 }
 
 project(':iceberg-common') {
